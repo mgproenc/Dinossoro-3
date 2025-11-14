@@ -1,0 +1,343 @@
+import pygame
+from pygame.locals import *
+from sys import exit
+import random
+import os
+
+pygame.init()
+
+RES_BASE_LARG = 800
+RES_BASE_ALT = 500
+LARGURA = RES_BASE_LARG
+ALTURA = RES_BASE_ALT
+tela = pygame.display.set_mode((LARGURA, ALTURA), RESIZABLE)
+pygame.display.set_caption("Jogo Dino - DINOSSORO")
+clock = pygame.time.Clock()
+FPS = 60
+
+BRANCO = (255, 255, 255)
+PRETO = (0, 0, 0)
+VERDE = (0, 200, 0)
+VERMELHO = (200, 0, 0)
+CINZA_ESCURO = (100, 100, 100)
+CEU_DIA = (135, 206, 235)
+CEU_NOITE = (15, 15, 60)
+
+fundo_atual = CEU_DIA
+transicao_dia_noite = False
+transicao_progresso = 0
+raio_sol_lua = 40
+sol_x, sol_y = LARGURA - 100, 100
+lua_x, lua_y = LARGURA + 100, 100
+vel_transicao = 2
+
+CHAO_ALTURA = 20
+CHAO_OFFSET = 10
+chao_largura = LARGURA
+chao_x1 = 0
+chao_x2 = chao_largura
+valetas = []
+
+player_larg = 60
+player_alt = 60
+player_x = 100
+player_y = ALTURA - CHAO_ALTURA - CHAO_OFFSET - player_alt
+velocidade = 5
+velocidade_y = 0
+gravidade = 1
+no_chao = True
+sprint_ativo = False
+
+obstaculos = []
+plataformas = []
+spawn_timer = 0
+score = 0
+velocidade_obstaculo = 5
+
+ranking = [{"nome": "Seiph DEUS SUPREMO",
+            "score": 999999999999999999999999999999999999999999999999999999}]
+for i in range(9):
+    ranking.append({"nome": f"Player{i+1}", "score": 0})
+
+pre_jogo = True
+dino_ativo = False
+mostrar_fps = False
+
+script_dir = os.path.dirname(os.path.abspath(__file__))
+
+
+def carregar_imagem(nome_arquivo, largura=None, altura=None):
+    caminho = os.path.join(script_dir, nome_arquivo)
+    try:
+        img = pygame.image.load(caminho).convert_alpha()
+        if largura and altura:
+            img = pygame.transform.scale(img, (largura, altura))
+        return img
+    except:
+        return None
+
+
+dino_img = carregar_imagem("Dino.png", player_larg, player_alt)
+chao_img = carregar_imagem("Chao.png", chao_largura, CHAO_ALTURA)
+triangulo_img = carregar_imagem("DinoN.png", 60, 60)
+quadrado_img = carregar_imagem("Cacto.png", 50, 50)
+sol_img = carregar_imagem("Sol.png", 60, 60)
+lua_img = carregar_imagem("Lua.png", 60, 60)
+plataforma_img = carregar_imagem("nuvem.png", 200, 150)
+
+
+def tela_apresentacao():
+    fonte_titulo = pygame.font.SysFont("Arial", 60)
+    fonte_instrucao = pygame.font.SysFont("Arial", 28)
+    while True:
+        for evento in pygame.event.get():
+            if evento.type == QUIT:
+                pygame.quit()
+                exit()
+            if evento.type == KEYDOWN and evento.key == K_RETURN:
+                return
+        tela.fill(CEU_DIA)
+        titulo = fonte_titulo.render("DINOSSORO", True, VERDE)
+        tela.blit(titulo, (LARGURA//2 - titulo.get_width()//2, ALTURA//3))
+        instrucao = fonte_instrucao.render(
+            "Pressione Enter para começar", True, PRETO)
+        tela.blit(instrucao, (LARGURA//2 - instrucao.get_width()//2, ALTURA//2))
+        pygame.display.update()
+        clock.tick(FPS)
+
+
+def spawn_obstaculo_e_plataforma():
+    tamanho = random.randint(30, 60)
+    tipo = "quadrado"
+    direcao = 1
+    velocidade_oscilacao = random.uniform(1, 2)
+    altura = ALTURA - CHAO_ALTURA - CHAO_OFFSET - tamanho
+    if tamanho > 50:
+        tipo = "triangulo"
+        direcao = 0
+        velocidade_oscilacao = 0
+    obst = {"rect": pygame.Rect(LARGURA, altura, tamanho, tamanho),
+            "tipo": tipo,
+            "direcao": direcao,
+            "velocidade_oscilacao": velocidade_oscilacao,
+            "origem_x": LARGURA}
+    obstaculos.append(obst)
+    if random.random() < 0.6:
+        largura_plat = random.randint(60, 150)
+        altura_plat = 25
+        y_pos = random.randint(ALTURA - 250, ALTURA - 100)
+        plataformas.append(pygame.Rect(
+            LARGURA + random.randint(50, 100), y_pos, largura_plat, altura_plat))
+
+
+def atualizar_fundo():
+    global transicao_progresso, fundo_atual
+    if transicao_dia_noite:
+        transicao_progresso = min(255, transicao_progresso + 1)
+    else:
+        transicao_progresso = max(0, transicao_progresso - 1)
+    r = CEU_DIA[0] - (CEU_DIA[0]-CEU_NOITE[0])*(transicao_progresso/255)
+    g = CEU_DIA[1] - (CEU_DIA[1]-CEU_NOITE[1])*(transicao_progresso/255)
+    b = CEU_DIA[2] - (CEU_DIA[2]-CEU_NOITE[2])*(transicao_progresso/255)
+    fundo_atual = (int(r), int(g), int(b))
+
+
+def atualizar_sol_lua():
+    global sol_x, lua_x
+    if transicao_dia_noite:
+        if lua_x > LARGURA - 100:
+            lua_x -= vel_transicao
+        else:
+            sol_x -= vel_transicao
+    else:
+        if sol_x < LARGURA - 100:
+            sol_x += vel_transicao
+        if lua_x < LARGURA + 100:
+            lua_x += vel_transicao
+
+
+def desenhar_dino(rect):
+    if dino_img:
+        tela.blit(dino_img, (rect.x, rect.y))
+    else:
+        pygame.draw.rect(tela, VERDE, rect)
+
+
+def animacao_morte_dino(rect):
+    for ang in range(0, 91, 5):
+        tela.fill(fundo_atual)
+        desenhar_dino(rect)
+        pygame.display.update()
+        pygame.time.wait(15)
+
+
+def resetar_jogo():
+    global obstaculos, score, velocidade_obstaculo, player_y, velocidade_y, no_chao, plataformas
+    obstaculos = []
+    plataformas = []
+    score = 0
+    velocidade_obstaculo = 5
+    player_y = ALTURA - CHAO_ALTURA - CHAO_OFFSET - player_alt
+    velocidade_y = 0
+    no_chao = True
+
+
+def mostrar_ranking(pontos):
+    fonte = pygame.font.SysFont("Arial", 28)
+    ranking.append({"nome": "Você", "score": pontos})
+    ranking.sort(key=lambda x: x["score"], reverse=True)
+    ranking[:] = ranking[:10]
+    inserindo = True
+    while inserindo:
+        for evento in pygame.event.get():
+            if evento.type == QUIT:
+                pygame.quit()
+                exit()
+            if evento.type == KEYDOWN and evento.key == K_RETURN:
+                inserindo = False
+        tela.fill(CEU_DIA)
+        y_offset = 50
+        for i, entry in enumerate(ranking):
+            cor = [random.randint(0, 255)
+                   for _ in range(3)] if i == 0 else PRETO
+            texto = fonte.render(
+                f"{i+1}. {entry['nome']}: {entry['score']}", True, cor)
+            tela.blit(texto, (LARGURA//2 - texto.get_width()//2, y_offset + i*35))
+        pygame.display.update()
+        clock.tick(FPS)
+
+
+tela_apresentacao()
+
+while True:
+    clock.tick(FPS)
+    for evento in pygame.event.get():
+        if evento.type == QUIT:
+            pygame.quit()
+            exit()
+        if evento.type == VIDEORESIZE:
+            LARGURA, ALTURA = evento.size
+            tela = pygame.display.set_mode((LARGURA, ALTURA), RESIZABLE)
+        if evento.type == KEYDOWN:
+            if evento.key == K_HOME:
+                mostrar_fps = not mostrar_fps
+
+    teclado = pygame.key.get_pressed()
+    sprint_ativo = teclado[K_LSHIFT] or teclado[K_RSHIFT]
+    velocidade_atual = velocidade * (2 if sprint_ativo else 1)
+
+    if pre_jogo:
+        if teclado[K_d] or teclado[K_w] or teclado[K_a] or teclado[K_s]:
+            dino_ativo = True
+            pre_jogo = False
+        player = pygame.Rect(player_x, player_y, player_larg, player_alt)
+    else:
+        if dino_ativo:
+            if teclado[K_w] and no_chao:
+                velocidade_y = -17
+                no_chao = False
+            if teclado[K_a]:
+                player_x -= velocidade_atual
+            if teclado[K_d]:
+                player_x += velocidade_atual
+
+        velocidade_y += gravidade * 0.8
+        player_y += velocidade_y
+        if player_y + player_alt >= ALTURA - CHAO_ALTURA - CHAO_OFFSET:
+            player_y = ALTURA - CHAO_ALTURA - CHAO_OFFSET - player_alt
+            velocidade_y = 0
+            no_chao = True
+
+        player = pygame.Rect(player_x, player_y, player_larg, player_alt)
+        spawn_timer += 1
+        if spawn_timer > random.randint(70, 110):
+            spawn_obstaculo_e_plataforma()
+            spawn_timer = 0
+
+        for obst in obstaculos[:]:
+            if obst["tipo"] == "quadrado":
+                obst["rect"].x += obst["velocidade_oscilacao"] * obst["direcao"]
+                if abs(obst["rect"].x - obst["origem_x"]) > 50:
+                    obst["direcao"] *= -1
+            obst["rect"].x -= velocidade_obstaculo
+            if obst["rect"].x < -100:
+                obstaculos.remove(obst)
+            if player.colliderect(obst["rect"]):
+                animacao_morte_dino(player)
+                mostrar_ranking(score)
+                resetar_jogo()
+            if obst["rect"].x + obst["rect"].width < player_x and obst["rect"].x + obst["rect"].width > player_x - velocidade_obstaculo:
+                score += 1
+                velocidade_obstaculo += 0.02
+                if score % 25 == 0:
+                    transicao_dia_noite = not transicao_dia_noite
+
+        for plat in plataformas[:]:
+            plat.x -= velocidade_obstaculo
+            if plat.x < -plat.width:
+                plataformas.remove(plat)
+
+    atualizar_fundo()
+    atualizar_sol_lua()
+    tela.fill(fundo_atual)
+
+    if sol_img:
+        tela.blit(sol_img, (sol_x, sol_y))
+    else:
+        pygame.draw.circle(tela, (255, 255, 0), (int(sol_x), sol_y), 40)
+    if lua_img:
+        tela.blit(lua_img, (lua_x, lua_y))
+    else:
+        pygame.draw.circle(tela, (255, 255, 255), (int(lua_x), lua_y), 40)
+
+    if dino_ativo:
+        chao_x1 -= velocidade_obstaculo
+        chao_x2 -= velocidade_obstaculo
+        if chao_x1 + chao_largura < 0:
+            chao_x1 = chao_x2 + chao_largura
+        if chao_x2 + chao_largura < 0:
+            chao_x2 = chao_x1 + chao_largura
+    if chao_img:
+        tela.blit(chao_img, (chao_x1, ALTURA - CHAO_ALTURA - CHAO_OFFSET))
+        tela.blit(chao_img, (chao_x2, ALTURA - CHAO_ALTURA - CHAO_OFFSET))
+    else:
+        pygame.draw.rect(tela, PRETO, (chao_x1, ALTURA -
+                         CHAO_ALTURA - CHAO_OFFSET, chao_largura, CHAO_ALTURA))
+        pygame.draw.rect(tela, PRETO, (chao_x2, ALTURA -
+                         CHAO_ALTURA - CHAO_OFFSET, chao_largura, CHAO_ALTURA))
+
+    for plat in plataformas:
+        if plataforma_img:
+            tela.blit(plataforma_img, (plat.x, plat.y))
+        else:
+            pygame.draw.rect(tela, (100, 100, 100), plat)
+
+    for obst in obstaculos:
+        rect = obst["rect"]
+        if obst["tipo"] == "triangulo":
+            if triangulo_img:
+                tela.blit(triangulo_img, rect)
+            else:
+                pontos = [(rect.x, rect.y + rect.height),
+                          (rect.x + rect.width/2, rect.y),
+                          (rect.x + rect.width, rect.y + rect.height)]
+                pygame.draw.polygon(tela, VERMELHO, pontos)
+        else:
+            if quadrado_img:
+                tela.blit(quadrado_img, rect)
+            else:
+                pygame.draw.rect(tela, VERMELHO, rect)
+
+    desenhar_dino(player)
+
+    fonte = pygame.font.SysFont("Arial", 28)
+    cor_score = PRETO if transicao_progresso < 128 else CINZA_ESCURO
+    texto_score = fonte.render(f"{int(score)}", True, cor_score)
+    tela.blit(texto_score, (20, 20))
+
+    if mostrar_fps:
+        fps_text = fonte.render(
+            f"FPS: {int(clock.get_fps())}", True, (0, 255, 0))
+        tela.blit(fps_text, (LARGURA-100, 10))
+
+    pygame.display.update()
